@@ -201,6 +201,71 @@ button:hover {
   height: 460px;
 }
 
+.chart-wrap.tall {
+  min-height: 660px;
+  height: auto;
+}
+
+.chart-host.tall {
+  height: 620px;
+}
+
+.ohlc-readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+}
+
+.study-bar {
+  margin-top: -4px;
+}
+
+.compare-table-wrap {
+  margin-top: 18px;
+}
+
+.compare-table-wrap h3 {
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+}
+
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-table th,
+.compare-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.compare-table td span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.study-notes {
+  margin-top: 18px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.study-notes summary {
+  cursor: pointer;
+  color: var(--text);
+}
+
 .empty {
   display: grid;
   place-items: center;
@@ -244,5 +309,14 @@ code {
   .chart-wrap {
     min-height: 360px;
     height: 360px;
+  }
+
+  .chart-wrap.tall {
+    min-height: 560px;
+    height: auto;
+  }
+
+  .chart-host.tall {
+    height: 520px;
   }
 }

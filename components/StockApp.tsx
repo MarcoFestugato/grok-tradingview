@@ -1,8 +1,8 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { OVERLAY_COLORS, PriceChart, SMA20_COLOR, SMA50_COLOR } from "@/components/PriceChart";
-import { firstSharedDate } from "@/lib/indicators";
+import { BAND_COLOR, OVERLAY_COLORS, PriceChart, RSI_COLOR, SMA20_COLOR, SMA50_COLOR } from "@/components/PriceChart";
+import { firstSharedDate, periodHighLow } from "@/lib/indicators";
 import {
   INTERVAL_LABELS,
   INTERVAL_OPTIONS,
@@ -59,6 +59,10 @@ export function StockApp() {
   const [overlays, setOverlays] = useState<ChartPayload[]>([]);
   const [showSma20, setShowSma20] = useState(false);
   const [showSma50, setShowSma50] = useState(false);
+  const [showVolume, setShowVolume] = useState(true);
+  const [showBollinger, setShowBollinger] = useState(false);
+  const [showRsi, setShowRsi] = useState(false);
+  const [comparePercent, setComparePercent] = useState(false);
   const [status, setStatus] = useState("Enter a symbol to load delayed bars.");
   const [error, setError] = useState<string | null>(null);
   const [overlayError, setOverlayError] = useState<string | null>(null);
@@ -169,6 +173,18 @@ export function StockApp() {
   }
 
   const yearsActive = range !== "30d" && range !== "ytd";
+  const rangeStats = primary ? periodHighLow(primary.bars) : null;
+  const comparisonRows = primary
+    ? [primary, ...overlays].map((item) => ({
+        symbol: item.symbol,
+        name: item.name,
+        start: item.periodStartClose,
+        last: item.lastClose,
+        currency: item.currency,
+        change: item.periodChangePct,
+        vsPrimary: item.symbol === primary.symbol ? 0 : item.periodChangePct - primary.periodChangePct,
+      }))
+    : [];
 
   return (
     <main className="page">
@@ -263,6 +279,30 @@ export function StockApp() {
         </label>
       </div>
 
+      <div className="toolbar study-bar">
+        <label className="toggle">
+          <input type="checkbox" checked={showVolume} onChange={(event) => setShowVolume(event.target.checked)} />
+          Volume
+        </label>
+        <label className="toggle">
+          <input type="checkbox" checked={showBollinger} onChange={(event) => setShowBollinger(event.target.checked)} />
+          Bollinger
+        </label>
+        <label className="toggle">
+          <input type="checkbox" checked={showRsi} onChange={(event) => setShowRsi(event.target.checked)} />
+          RSI 14
+        </label>
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={comparePercent}
+            disabled={overlays.length === 0}
+            onChange={(event) => setComparePercent(event.target.checked)}
+          />
+          Compare as %
+        </label>
+      </div>
+
       <form className="controls overlay-form" onSubmit={onOverlaySubmit}>
         <label>
           Compare with
@@ -310,35 +350,49 @@ export function StockApp() {
               {primary.exchange} · {primary.instrumentType} · {INTERVAL_LABELS[primary.interval]} · last close{" "}
               {formatPrice(primary.lastClose, primary.currency)} on {primary.lastBarDate} · {formatPct(primary.periodChangePct)}{" "}
               over {primary.rangeLabel} from {formatPrice(primary.periodStartClose, primary.currency)} on {primary.periodStartDate}
+              {rangeStats
+                ? ` · period high ${formatPrice(rangeStats.high, primary.currency)} · period low ${formatPrice(rangeStats.low, primary.currency)}`
+                : ""}
             </p>
           </div>
         </section>
       )}
 
-      {primary && (showSma20 || showSma50 || overlays.length > 0) && (
+      {primary && (showSma20 || showSma50 || showBollinger || showRsi || overlays.length > 0 || comparePercent) && (
         <div className="legend">
           <span>
-            <i style={{ background: "#3dbe8c" }} /> {primary.symbol} candles
+            <i style={{ background: "#3dbe8c" }} /> {comparePercent ? `${primary.symbol} %` : `${primary.symbol} candles`}
           </span>
-          {showSma20 && (
+          {showSma20 && !comparePercent && (
             <span>
               <i style={{ background: SMA20_COLOR }} /> SMA 20
             </span>
           )}
-          {showSma50 && (
+          {showSma50 && !comparePercent && (
             <span>
               <i style={{ background: SMA50_COLOR }} /> SMA 50
             </span>
           )}
+          {showBollinger && !comparePercent && (
+            <span>
+              <i style={{ background: BAND_COLOR }} /> Bollinger
+            </span>
+          )}
+          {showRsi && (
+            <span>
+              <i style={{ background: RSI_COLOR }} /> RSI 14
+            </span>
+          )}
           {overlays.map((overlay, index) => (
             <span key={overlay.symbol}>
-              <i style={{ background: OVERLAY_COLORS[index % OVERLAY_COLORS.length] }} /> {overlay.symbol} (indexed)
+              <i style={{ background: OVERLAY_COLORS[index % OVERLAY_COLORS.length] }} />{" "}
+              {comparePercent ? `${overlay.symbol} %` : `${overlay.symbol} (indexed)`}
             </span>
           ))}
         </div>
       )}
 
-      {overlays.length > 0 && primary && (
+      {overlays.length > 0 && primary && !comparePercent && (
         <p className="scale-note">
           Comparison scale: overlay lines use the left axis and are rebased to 100 on {compareStart ?? "the first shared date"}.
           A reading of 110 means that series is 10% above its close on that start date. The candlesticks and moving averages stay
@@ -346,7 +400,76 @@ export function StockApp() {
         </p>
       )}
 
-      <div className="chart-wrap">{primary ? <PriceChart primary={primary} overlays={overlays} showSma20={showSma20} showSma50={showSma50} /> : <div className="empty">Load a symbol to draw the candlestick chart.</div>}</div>
+      {overlays.length > 0 && primary && comparePercent && (
+        <p className="scale-note">
+          Percent comparison: every selected name starts at 0% on {compareStart ?? "the first shared date"}. A reading of +10%
+          means that series is 10% above its close on that start date. Candles and price indicators are hidden in this view.
+        </p>
+      )}
+
+      <div className={`chart-wrap${showVolume || showRsi ? " tall" : ""}`}>
+        {primary ? (
+          <PriceChart
+            primary={primary}
+            overlays={overlays}
+            showSma20={showSma20}
+            showSma50={showSma50}
+            showVolume={showVolume}
+            showBollinger={showBollinger}
+            showRsi={showRsi}
+            comparePercent={comparePercent && overlays.length > 0}
+          />
+        ) : (
+          <div className="empty">Load a symbol to draw the candlestick chart.</div>
+        )}
+      </div>
+
+      {comparisonRows.length > 1 && primary && (
+        <section className="compare-table-wrap">
+          <h3>Period comparison</h3>
+          <p className="scale-note">
+            Each row uses that name’s own first and last close in {primary.rangeLabel}. “Vs {primary.symbol}” is the difference in
+            those period returns, in percentage points.
+          </p>
+          <table className="compare-table">
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Start close</th>
+                <th>Last close</th>
+                <th>Period</th>
+                <th>Vs {primary.symbol}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {comparisonRows.map((row) => (
+                <tr key={row.symbol}>
+                  <td>
+                    {row.symbol}
+                    <span>{row.name}</span>
+                  </td>
+                  <td>{formatPrice(row.start, row.currency)}</td>
+                  <td>{formatPrice(row.last, row.currency)}</td>
+                  <td className={periodClass(row.change)}>{formatPct(row.change)}</td>
+                  <td className={row.symbol === primary.symbol ? "period-flat" : periodClass(row.vsPrimary)}>
+                    {row.symbol === primary.symbol ? "—" : `${row.vsPrimary > 0 ? "+" : ""}${row.vsPrimary.toFixed(2)} pp`}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      <details className="study-notes">
+        <summary>What the chart tools show</summary>
+        <p>Hover a candle to read that bar’s open, high, low, close, and volume. These are delayed bars, not a live quote.</p>
+        <p>Volume bars show how many shares traded in each bar. Taller bars mean more activity in that session, week, or month.</p>
+        <p>SMA 20 and SMA 50 are average closes over the last 20 and 50 bars. They smooth the path so a trend is easier to see.</p>
+        <p>Bollinger Bands sit two standard deviations above and below the 20-bar average. Wider bands mean the recent closes have been more spread out.</p>
+        <p>RSI 14 compares recent up closes with recent down closes on a 0 to 100 scale. Readings above 70 or below 30 are often treated as stretched, not as a trade signal.</p>
+        <p>Compare as % puts every selected name on one percent scale from the same start date, so a stock, ETF, and index can be lined up even when their prices differ.</p>
+      </details>
 
       <footer className="notes">
         <p>
