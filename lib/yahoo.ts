@@ -1,4 +1,15 @@
-import { fallbackSymbols, isSafeSymbol, normalizeSymbol, type ChartRange } from "./symbols";
+import {
+  fallbackSymbols,
+  fetchStartUnix,
+  isChartInterval,
+  isChartRange,
+  isSafeSymbol,
+  normalizeSymbol,
+  rangeLabel,
+  visibleStartDate,
+  type ChartInterval,
+  type ChartRange,
+} from "./symbols";
 
 const YAHOO_HOSTS = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"] as const;
 const USER_AGENT =
@@ -20,10 +31,17 @@ export type ChartPayload = {
   exchange: string;
   currency: string;
   instrumentType: string;
+  interval: ChartInterval;
+  range: ChartRange;
+  rangeLabel: string;
   lastBarDate: string;
   lastClose: number;
   previousClose: number | null;
+  periodStartDate: string;
+  periodStartClose: number;
+  periodChangePct: number;
   bars: DailyBar[];
+  smaBars: DailyBar[];
   resolvedFromFallback: boolean;
 };
 
@@ -44,10 +62,40 @@ function barDate(unixSeconds: number, timeZone: string): string {
   }).format(new Date(unixSeconds * 1000));
 }
 
-async function fetchYahooChart(symbol: string, range: ChartRange): Promise<unknown> {
+function weekStart(isoDate: string): string {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  const day = date.getUTCDay();
+  const offset = day === 0 ? -6 : 1 - day;
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function aggregateBars(bars: DailyBar[], interval: ChartInterval): DailyBar[] {
+  if (interval === "1d") return bars;
+  const groups = new Map<string, DailyBar[]>();
+  for (const bar of bars) {
+    const key = interval === "1wk" ? weekStart(bar.time) : bar.time.slice(0, 7);
+    const list = groups.get(key);
+    if (list) list.push(bar);
+    else groups.set(key, [bar]);
+  }
+  return [...groups.values()].map((group) => {
+    const volumes = group.map((bar) => bar.volume).filter((value): value is number => value !== null);
+    return {
+      time: group[group.length - 1].time,
+      open: group[0].open,
+      high: Math.max(...group.map((bar) => bar.high)),
+      low: Math.min(...group.map((bar) => bar.low)),
+      close: group[group.length - 1].close,
+      volume: volumes.length ? volumes.reduce((sum, value) => sum + value, 0) : null,
+    };
+  });
+}
+
+async function fetchYahooChart(symbol: string, period1: number, period2: number): Promise<unknown> {
   let lastError: Error | null = null;
   for (const host of YAHOO_HOSTS) {
-    const url = `https://${host}/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=${range}&events=div%2Csplit`;
+    const url = `https://${host}/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&period1=${period1}&period2=${period2}&events=div%2Csplit`;
     try {
       const response = await fetch(url, {
         headers: {
@@ -77,7 +125,7 @@ async function fetchYahooChart(symbol: string, range: ChartRange): Promise<unkno
   throw lastError ?? new Error("Yahoo Finance request failed");
 }
 
-function parseChart(requested: string, resolved: string, body: unknown, usedFallback: boolean): ChartPayload {
+function parseDailyBars(body: unknown, resolved: string): { meta: Record<string, unknown>; bars: DailyBar[] } {
   const chart = (body as { chart?: { result?: unknown[]; error?: { description?: string } } })?.chart;
   if (chart?.error?.description) {
     throw new Error(chart.error.description);
@@ -117,9 +165,26 @@ function parseChart(requested: string, resolved: string, body: unknown, usedFall
   if (bars.length === 0) {
     throw new Error(`No daily bars returned for ${resolved}`);
   }
+  return { meta, bars };
+}
 
+function buildPayload(
+  requested: string,
+  resolved: string,
+  meta: Record<string, unknown>,
+  dailyBars: DailyBar[],
+  range: ChartRange,
+  interval: ChartInterval,
+  usedFallback: boolean,
+): ChartPayload {
+  const aggregated = aggregateBars(dailyBars, interval);
+  const startDate = visibleStartDate(range);
+  const visible = aggregated.filter((bar) => bar.time >= startDate);
+  const bars = visible.length > 0 ? visible : aggregated.slice(-1);
+  const first = bars[0];
   const last = bars[bars.length - 1];
   const previous = bars.length > 1 ? bars[bars.length - 2].close : asNumber(meta.chartPreviousClose);
+  const periodChangePct = first.close === 0 ? 0 : ((last.close - first.close) / first.close) * 100;
 
   return {
     requested,
@@ -128,24 +193,36 @@ function parseChart(requested: string, resolved: string, body: unknown, usedFall
     exchange: String(meta.fullExchangeName || meta.exchangeName || ""),
     currency: String(meta.currency || ""),
     instrumentType: String(meta.instrumentType || ""),
+    interval,
+    range,
+    rangeLabel: rangeLabel(range),
     lastBarDate: last.time,
     lastClose: last.close,
     previousClose: previous,
+    periodStartDate: first.time,
+    periodStartClose: first.close,
+    periodChangePct,
     bars,
+    smaBars: aggregated,
     resolvedFromFallback: usedFallback,
   };
 }
 
-export async function loadChart(rawSymbol: string, range: ChartRange): Promise<ChartPayload> {
+export async function loadChart(rawSymbol: string, range: ChartRange, interval: ChartInterval): Promise<ChartPayload> {
   const requested = normalizeSymbol(rawSymbol);
   if (!requested || !isSafeSymbol(requested)) {
     throw new Error("Enter a ticker such as ABX.TO, BRVO.V, GLD, or ^GSPC.");
   }
+  if (!isChartRange(range) || !isChartInterval(interval)) {
+    throw new Error("Choose a supported range and candle interval.");
+  }
 
-  const cacheKey = `${requested}|${range}`;
+  const cacheKey = `${requested}|${range}|${interval}`;
   const hit = cache.get(cacheKey);
   if (hit && hit.expires > Date.now()) return hit.payload;
 
+  const period2 = Math.floor(Date.now() / 1000) + 24 * 3600;
+  const period1 = fetchStartUnix(range, interval);
   const candidates = fallbackSymbols(requested);
   let lastError = "Symbol could not be loaded.";
 
@@ -153,10 +230,11 @@ export async function loadChart(rawSymbol: string, range: ChartRange): Promise<C
     const candidate = candidates[i];
     if (!isSafeSymbol(candidate)) continue;
     try {
-      const body = await fetchYahooChart(candidate, range);
-      const payload = parseChart(rawSymbol.trim().toUpperCase(), candidate, body, i > 0);
+      const body = await fetchYahooChart(candidate, period1, period2);
+      const { meta, bars } = parseDailyBars(body, candidate);
+      const payload = buildPayload(rawSymbol.trim().toUpperCase(), candidate, meta, bars, range, interval, i > 0);
       cache.set(cacheKey, { expires: Date.now() + CACHE_MS, payload });
-      cache.set(`${payload.symbol}|${range}`, { expires: Date.now() + CACHE_MS, payload });
+      cache.set(`${payload.symbol}|${range}|${interval}`, { expires: Date.now() + CACHE_MS, payload });
       return payload;
     } catch (error) {
       lastError = error instanceof Error ? error.message : lastError;

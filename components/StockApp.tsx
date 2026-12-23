@@ -3,7 +3,13 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { OVERLAY_COLORS, PriceChart, SMA20_COLOR, SMA50_COLOR } from "@/components/PriceChart";
 import { firstSharedDate } from "@/lib/indicators";
-import { RANGE_OPTIONS, type ChartRange } from "@/lib/symbols";
+import {
+  INTERVAL_LABELS,
+  INTERVAL_OPTIONS,
+  MAX_YEARS,
+  type ChartInterval,
+  type ChartRange,
+} from "@/lib/symbols";
 import type { ChartPayload } from "@/lib/yahoo";
 
 const QUICK_PICKS = [
@@ -17,8 +23,10 @@ const QUICK_PICKS = [
   { label: "^GSPTSE", hint: "S&P/TSX" },
 ];
 
-async function fetchChart(symbol: string, range: ChartRange): Promise<ChartPayload> {
-  const response = await fetch(`/api/chart?symbol=${encodeURIComponent(symbol)}&range=${range}`);
+async function fetchChart(symbol: string, range: ChartRange, interval: ChartInterval): Promise<ChartPayload> {
+  const response = await fetch(
+    `/api/chart?symbol=${encodeURIComponent(symbol)}&range=${range}&interval=${interval}`,
+  );
   const body = (await response.json()) as ChartPayload & { error?: string };
   if (!response.ok || body.error) {
     throw new Error(body.error || `${symbol} could not be loaded.`);
@@ -30,15 +38,28 @@ function formatPrice(value: number, currency: string) {
   return `${value.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""}`;
 }
 
+function formatPct(value: number) {
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(2)}%`;
+}
+
+function periodClass(value: number) {
+  if (value > 0) return "period-gain";
+  if (value < 0) return "period-loss";
+  return "period-flat";
+}
+
 export function StockApp() {
   const [symbolInput, setSymbolInput] = useState("ABX.TO");
   const [overlayInput, setOverlayInput] = useState("");
   const [range, setRange] = useState<ChartRange>("1y");
+  const [yearsInput, setYearsInput] = useState("1");
+  const [interval, setInterval] = useState<ChartInterval>("1d");
   const [primary, setPrimary] = useState<ChartPayload | null>(null);
   const [overlays, setOverlays] = useState<ChartPayload[]>([]);
   const [showSma20, setShowSma20] = useState(false);
   const [showSma50, setShowSma50] = useState(false);
-  const [status, setStatus] = useState("Enter a symbol to load delayed daily bars.");
+  const [status, setStatus] = useState("Enter a symbol to load delayed bars.");
   const [error, setError] = useState<string | null>(null);
   const [overlayError, setOverlayError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -49,24 +70,28 @@ export function StockApp() {
   }, [primary, overlays]);
 
   useEffect(() => {
-    void loadPrimary("ABX.TO", "1y");
+    void loadPrimary("ABX.TO", "1y", "1d");
     // Load the default TSX mining chart once on first visit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function loadPrimary(nextSymbol: string, nextRange: ChartRange = range) {
+  async function loadPrimary(
+    nextSymbol: string,
+    nextRange: ChartRange = range,
+    nextInterval: ChartInterval = interval,
+  ) {
     setLoading(true);
     setError(null);
     setOverlayError(null);
     setStatus(`Loading ${nextSymbol}…`);
     try {
-      const payload = await fetchChart(nextSymbol, nextRange);
+      const payload = await fetchChart(nextSymbol, nextRange, nextInterval);
       setPrimary(payload);
       setSymbolInput(payload.symbol);
       const refreshed: ChartPayload[] = [];
       for (const overlay of overlays) {
         try {
-          refreshed.push(await fetchChart(overlay.symbol, nextRange));
+          refreshed.push(await fetchChart(overlay.symbol, nextRange, nextInterval));
         } catch (overlayLoadError) {
           setOverlayError(
             overlayLoadError instanceof Error ? overlayLoadError.message : `${overlay.symbol} could not be loaded.`,
@@ -76,7 +101,7 @@ export function StockApp() {
       setOverlays(refreshed);
       const fallbackNote = payload.resolvedFromFallback ? ` Resolved ${nextSymbol} to ${payload.symbol}.` : "";
       setStatus(
-        `Loaded ${payload.symbol}. Last daily bar ${payload.lastBarDate}. Prices are delayed or previous-day, not live.${fallbackNote}`,
+        `Loaded ${payload.symbol}. Last ${INTERVAL_LABELS[payload.interval].toLowerCase()} bar ${payload.lastBarDate}. Prices are delayed or previous-day, not live.${fallbackNote}`,
       );
     } catch (loadError) {
       const message = loadError instanceof Error ? loadError.message : `${nextSymbol} could not be loaded.`;
@@ -96,7 +121,7 @@ export function StockApp() {
     if (!symbol) return;
     setOverlayError(null);
     try {
-      const payload = await fetchChart(symbol, range);
+      const payload = await fetchChart(symbol, range, interval);
       if (payload.symbol === primary.symbol) {
         setOverlayError("That symbol is already the primary chart.");
         return;
@@ -114,7 +139,7 @@ export function StockApp() {
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    void loadPrimary(symbolInput, range);
+    void loadPrimary(symbolInput, range, interval);
   }
 
   function onOverlaySubmit(event: FormEvent) {
@@ -124,13 +149,26 @@ export function StockApp() {
 
   async function changeRange(nextRange: ChartRange) {
     setRange(nextRange);
-    if (primary) await loadPrimary(primary.symbol, nextRange);
+    if (primary) await loadPrimary(primary.symbol, nextRange, interval);
   }
 
-  const change =
-    primary && primary.previousClose
-      ? ((primary.lastClose - primary.previousClose) / primary.previousClose) * 100
-      : null;
+  async function changeInterval(nextInterval: ChartInterval) {
+    setInterval(nextInterval);
+    if (primary) await loadPrimary(primary.symbol, range, nextInterval);
+  }
+
+  async function applyYears() {
+    const years = Number(yearsInput);
+    if (!Number.isInteger(years) || years < 1 || years > MAX_YEARS) {
+      setError(`Choose a whole number of years from 1 to ${MAX_YEARS}.`);
+      return;
+    }
+    const nextRange = `${years}y` as ChartRange;
+    setYearsInput(String(years));
+    await changeRange(nextRange);
+  }
+
+  const yearsActive = range !== "30d" && range !== "ytd";
 
   return (
     <main className="page">
@@ -138,13 +176,13 @@ export function StockApp() {
         <p className="eyebrow">Free delayed market data</p>
         <h1>Stock Compare</h1>
         <p className="lede">
-          Look up TSX, TSXV, US stocks, ETFs, and indexes. Daily bars come from Yahoo Finance with no API key.
+          Look up TSX, TSXV, US stocks, ETFs, and indexes. Bars come from Yahoo Finance with no API key.
           Prices are previous-day or delayed, not live, and this page is not for trading.
         </p>
       </header>
 
       <section className="banner" role="status">
-        Delayed / previous-day daily data. The last bar can be an incomplete session. Nothing on this page is a live quote.
+        Delayed / previous-day data. The last bar can be an incomplete session. Nothing on this page is a live quote.
       </section>
 
       <form className="controls" onSubmit={onSubmit}>
@@ -171,7 +209,7 @@ export function StockApp() {
             className="chip"
             onClick={() => {
               setSymbolInput(pick.label);
-              void loadPrimary(pick.label, range);
+              void loadPrimary(pick.label, range, interval);
             }}
           >
             {pick.label}
@@ -181,18 +219,40 @@ export function StockApp() {
       </div>
 
       <div className="toolbar">
-        <div className="ranges">
-          {RANGE_OPTIONS.map((option) => (
+        <div className="ranges" role="group" aria-label="Candle interval">
+          {INTERVAL_OPTIONS.map((option) => (
             <button
               key={option}
               type="button"
-              className={option === range ? "active" : ""}
-              onClick={() => void changeRange(option)}
+              className={option === interval ? "active" : ""}
+              onClick={() => void changeInterval(option)}
             >
-              {option}
+              {INTERVAL_LABELS[option]}
             </button>
           ))}
         </div>
+        <div className="ranges" role="group" aria-label="Chart range">
+          <button type="button" className={range === "30d" ? "active" : ""} onClick={() => void changeRange("30d")}>
+            30 days
+          </button>
+          <button type="button" className={range === "ytd" ? "active" : ""} onClick={() => void changeRange("ytd")}>
+            YTD
+          </button>
+        </div>
+        <label className="years-control">
+          Previous years
+          <input
+            type="number"
+            min={1}
+            max={MAX_YEARS}
+            step={1}
+            value={yearsInput}
+            onChange={(event) => setYearsInput(event.target.value)}
+          />
+        </label>
+        <button type="button" className={yearsActive ? "active" : ""} onClick={() => void applyYears()}>
+          Show years
+        </button>
         <label className="toggle">
           <input type="checkbox" checked={showSma20} onChange={(event) => setShowSma20(event.target.checked)} />
           SMA 20
@@ -241,12 +301,15 @@ export function StockApp() {
         <section className="quote">
           <div>
             <h2>
-              {primary.symbol} <span>{primary.name}</span>
+              {primary.symbol} <span className="quote-name">{primary.name}</span>
+              <span className={`period-change ${periodClass(primary.periodChangePct)}`}>
+                {formatPct(primary.periodChangePct)}
+              </span>
             </h2>
             <p>
-              {primary.exchange} · {primary.instrumentType} · last daily close {formatPrice(primary.lastClose, primary.currency)}{" "}
-              on {primary.lastBarDate}
-              {change !== null ? ` · ${change >= 0 ? "+" : ""}${change.toFixed(2)}% vs prior bar` : ""}
+              {primary.exchange} · {primary.instrumentType} · {INTERVAL_LABELS[primary.interval]} · last close{" "}
+              {formatPrice(primary.lastClose, primary.currency)} on {primary.lastBarDate} · {formatPct(primary.periodChangePct)}{" "}
+              over {primary.rangeLabel} from {formatPrice(primary.periodStartClose, primary.currency)} on {primary.periodStartDate}
             </p>
           </div>
         </section>
@@ -292,9 +355,14 @@ export function StockApp() {
           Share classes such as TECK.B.TO are mapped to Yahoo’s TECK-B.TO form.
         </p>
         <p>
+          The title percent is the change from the first close to the last close in the selected period. Weekly and monthly
+          candles are built from delayed daily bars. Previous years can be set from 1 to {MAX_YEARS}.
+        </p>
+        <p>
           Limits: Yahoo’s free chart feed is unofficial and can omit or delay some listings. Junior TSXV names that have moved,
-          halted, or never appeared on Yahoo will show a load error here. Stooq was unreachable from this environment, so it is
-          not used as a fallback.
+          halted, or never appeared on Yahoo will show a load error here. A 30-day window has fewer than 50 daily bars, so SMA 50
+          uses earlier history and may start after the left edge if that history is missing. Stooq was unreachable from this
+          environment, so it is not used as a fallback.
         </p>
       </footer>
     </main>

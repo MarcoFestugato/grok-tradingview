@@ -135,10 +135,51 @@ button:hover {
   font-size: 1.3rem;
 }
 
-.quote h2 span {
+.quote h2 .quote-name {
   color: var(--muted);
   font-weight: 500;
   font-size: 1rem;
+}
+
+.period-change {
+  margin-left: 10px;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.period-gain {
+  color: #3dbe8c;
+}
+
+.period-loss {
+  color: #e06b6b;
+}
+
+.period-flat {
+  color: var(--muted);
+}
+
+.years-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.years-control input {
+  width: 5.5rem;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.toolbar button.active {
+  background: #3a2f12;
+  border-color: var(--accent);
 }
 
 .error {

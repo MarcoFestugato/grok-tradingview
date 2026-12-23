@@ -2,14 +2,16 @@ import type { DailyBar } from "./yahoo";
 
 export type LinePoint = { time: string; value: number };
 
-export function sma(bars: DailyBar[], period: number): LinePoint[] {
+export function sma(bars: DailyBar[], period: number, visibleFrom?: string): LinePoint[] {
   const points: LinePoint[] = [];
   let sum = 0;
   for (let i = 0; i < bars.length; i += 1) {
     sum += bars[i].close;
     if (i >= period) sum -= bars[i - period].close;
     if (i >= period - 1) {
-      points.push({ time: bars[i].time, value: sum / period });
+      if (!visibleFrom || bars[i].time >= visibleFrom) {
+        points.push({ time: bars[i].time, value: sum / period });
+      }
     }
   }
   return points;

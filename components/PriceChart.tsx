@@ -104,8 +104,10 @@ export function PriceChart({ primary, overlays, showSma20, showSma50 }: Props) {
       return series;
     };
 
-    if (showSma20) addLine(sma(primary.bars, 20), SMA20_COLOR, "SMA 20", "right");
-    if (showSma50) addLine(sma(primary.bars, 50), SMA50_COLOR, "SMA 50", "right");
+    const smaSource = primary.smaBars?.length ? primary.smaBars : primary.bars;
+    const visibleFrom = primary.bars[0]?.time;
+    if (showSma20) addLine(sma(smaSource, 20, visibleFrom), SMA20_COLOR, "SMA 20", "right");
+    if (showSma50) addLine(sma(smaSource, 50, visibleFrom), SMA50_COLOR, "SMA 50", "right");
 
     if (overlays.length > 0) {
       const start = firstSharedDate([primary.bars, ...overlays.map((item) => item.bars)]);
